@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Practice Metronome</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 340px;
+        }
+        h1 {
+            color: #2c3e50;
+            margin-top: 0;
+            margin-bottom: 5px;
+        }
+        .subtitle {
+            color: #7f8c8d;
+            font-size: 14px;
+            margin-bottom: 25px;
+        }
+        .control-group {
+            margin: 20px 0;
+            text-align: left;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #4a5568;
+        }
+        input[type="range"] {
+            width: 100%;
+            margin-bottom: 5px;
+            cursor: pointer;
+        }
+        select {
+            width: 100%;
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            font-size: 16px;
+            background-color: #fff;
+            color: #334155;
+            cursor: pointer;
+        }
+        .display {
+            font-size: 28px;
+            font-weight: bold;
+            color: #2ecc71;
+            margin: 10px 0;
+            text-align: center;
+        }
+        button {
+            width: 100%;
+            padding: 15px;
+            border: none;
+            border-radius: 6px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+        .start-btn {
+            background-color: #2ecc71;
+            color: white;
+        }
+        .start-btn:hover {
+            background-color: #27ae60;
+        }
+        .stop-btn {
+            background-color: #e74c3c;
+            color: white;
+        }
+        .stop-btn:hover {
+            background-color: #c0392b;
+        }
+        .timer-display {
+            font-size: 20px;
+            font-weight: 600;
+            color: #64748b;
+            margin-top: 20px;
+            min-height: 28px;
+        }
+        .visual-beat {
+            width: 24px;
+            height: 24px;
+            background-color: #e2e8f0;
+            border-radius: 50%;
+            margin: 20px auto 0;
+            transition: background-color 0.04s ease;
+        }
+        .visual-beat.flash {
+            background-color: #e74c3c;
+        }
+        .assignment-badge {
+            background-color: #e8f8f5;
+            color: #117a65;
+            border: 1px solid #a3e4d7;
+            padding: 8px;
+            border-radius: 6px;
+            font-size: 13px;
+            margin-bottom: 20px;
+            display: none;
+            font-weight: 500;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Metronome</h1>
+    <div class="subtitle">Practice Session Companion</div>
+    
+    <!-- PDF Assignment Alert Badge -->
+    <div class="assignment-badge" id="assignment-badge">
+        🎯 Lesson routine parameters loaded successfully!
+    </div>
+    
+    <!-- Tempo Control -->
+    <div class="control-group">
+        <label for="tempo">Tempo</label>
+        <input type="range" id="tempo" min="40" max="220" value="120">
+        <div class="display"><span id="tempo-val">120</span> BPM</div>
+    </div>
+
+    <!-- Duration Control -->
+    <div class="control-group">
+        <label for="duration">Practice Timer</label>
+        <select id="duration">
+            <option value="30">30 Seconds</option>
+            <option value="60">1 Minute</option>
+            <option value="120">2 Minutes</option>
+            <option value="180">3 Minutes</option>
+            <option value="240">4 Minutes</option>
+            <option value="300" selected>5 Minutes</option>
+            <option value="600">10 Minutes</option>
+            <option value="900">15 Minutes</option>
+        </select>
+    </div>
+
+    <!-- Main Trigger Button -->
+    <button id="action-btn" class="start-btn">Start Practice</button>
+    
+    <!-- Displays -->
+    <div class="timer-display" id="timer-display">Ready</div>
+    <div class="visual-beat" id="visual-beat"></div>
+</div>
+
+<script>
+    // Audio engine state settings
+    let audioCtx = null;
+    let isPlaying = false;
+    let tempo = 120;
+    let lookahead = 25.0; // Interval frequency for scanning scheduler loop (ms)
+    let scheduleAheadTime = 0.1; // Window latency to reserve audio notes ahead (sec)
+    let nextNoteTime = 0.0; 
+    let timerID = null;
+    
+    let totalSecondsLeft = 0;
+    let countdownInterval = null;
+
+    // Grab Document DOM components
+    const tempoSlider = document.getElementById('tempo');
+    const tempoVal = document.getElementById('tempo-val');
+    const durationSelect = document.getElementById('duration');
+    const actionBtn = document.getElementById('action-btn');
+    const timerDisplay = document.getElementById('timer-display');
+    const visualBeat = document.getElementById('visual-beat');
+    const assignmentBadge = document.getElementById('assignment-badge');
+
+    // UI Input listeners
+    tempoSlider.addEventListener('input', (e) => {
+        tempo = parseInt(e.target.value);
+        tempoVal.textContent = tempo;
+    });
+
+    actionBtn.addEventListener('click', () => {
+        if (!isPlaying) {
+            startMetronome();
+        } else {
+            stopMetronome();
+        }
+    });
+
+    // PARSE URL LINKS GENERATED FROM TEACHER DASHBOARD
+    window.addEventListener('DOMContentLoaded', () => {
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlBpm = urlParams.get('bpm');
+        const urlTime = urlParams.get('time'); // Expected values passed in raw seconds
+
+        let loadedFromUrl = false;
+
+        if (urlBpm && !isNaN(urlBpm)) {
+            tempo = Math.max(40, Math.min(220, parseInt(urlBpm)));
+            tempoSlider.value = tempo;
+            tempoVal.textContent = tempo;
+            loadedFromUrl = true;
+        }
+        
+        if (urlTime && !isNaN(urlTime)) {
+            const parsedSeconds = parseInt(urlTime);
+            durationSelect.value = parsedSeconds;
+            
+            // Handle unique user custom duration intervals omitted from native select lists
+            if (!durationSelect.value) {
+                const customOpt = document.createElement('option');
+                customOpt.value = parsedSeconds;
+                customOpt.textContent = `${parseFloat((parsedSeconds / 60).toFixed(1))} Minutes`;
+                durationSelect.appendChild(customOpt);
+                durationSelect.value = parsedSeconds;
+            }
+            loadedFromUrl = true;
+        }
+
+        if (loadedFromUrl) {
+            assignmentBadge.style.display = 'block';
+            actionBtn.textContent = "Start Assigned Routine";
+            actionBtn.style.backgroundColor = '#27ae60';
+        }
+    });
+
+    // Audio Click Synthesizer Engine
+    function playClick(time) {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        osc.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        // Standard high-mid crisp velocity click tone profile
+        osc.frequency.setValueAtTime(900, time); 
+        
+        // Instant sharp attack and log curve volume drop (No background hiss or drift)
+        gainNode.gain.setValueAtTime(1, time);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, time + 0.04);
+
+        osc.start(time);
+        osc.stop(time + 0.04);
+
+        // Schedule visual flash synchronized tightly on the UI main thread thread 
+        setTimeout(() => {
+            visualBeat.classList.add('flash');
+            setTimeout(() => visualBeat.classList.remove('flash'), 40);
+        }, (time - audioCtx.currentTime) * 1000);
+    }
+
+    // Precise Clock Scheduler Lookahead Loop
+    function scheduler() {
+        while (nextNoteTime < audioCtx.currentTime + scheduleAheadTime) {
+            playClick(nextNoteTime);
+            const secondsPerBeat = 60.0 / tempo;
+            nextNoteTime += secondsPerBeat;
+        }
+        timerID = setTimeout(scheduler, lookahead);
+    }
+
+    function startMetronome() {
+        // Safe browser Audio Context initialization 
+        if (audioCtx === null) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+
+        isPlaying = true;
+        actionBtn.textContent = 'Stop';
+        actionBtn.className = 'stop-btn';
+        durationSelect.disabled = true;
+        tempoSlider.disabled = true;
+
+        nextNoteTime = audioCtx.currentTime + 0.05;
+        scheduler();
+
+        totalSecondsLeft = parseInt(durationSelect.value);
+        updateTimerText();
+        
+        countdownInterval = setInterval(() => {
+            totalSecondsLeft--;
+            updateTimerText();
+
+            if (totalSecondsLeft <= 0) {
+                stopMetronome();
+                timerDisplay.textContent = "Session Finished! 🥁";
+                
+                // Play a brief double high bell sound when complete
+                try { playEndBell(); } catch(e){}
+            }
+        }, 1000);
+    }
+
+    function stopMetronome() {
+        isPlaying = false;
+        actionBtn.textContent = 'Start Practice';
+        actionBtn.className = 'start-btn';
+        durationSelect.disabled = false;
+        tempoSlider.disabled = false;
+
+        clearTimeout(timerID);
+        clearInterval(countdownInterval);
+        timerDisplay.textContent = "Ready";
+    }
+
+    function updateTimerText() {
+        const minutes = Math.floor(totalSecondsLeft / 60);
+        const seconds = totalSecondsLeft % 60;
+        timerDisplay.textContent = `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+    }
+
+    function playEndBell() {
+        const now = audioCtx.currentTime;
+        [now, now + 0.15].forEach((time, index) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(index === 0 ? 1200 : 1500, time);
+            gain.gain.setValueAtTime(0.5, time);
+            gain.gain.exponentialRampToValueAtTime(0.001, time + 0.3);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(time);
+            osc.stop(time + 0.3);
+        });
+    }
+</script>
+
+</body>
+</html>
